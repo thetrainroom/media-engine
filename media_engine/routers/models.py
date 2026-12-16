@@ -49,7 +49,8 @@ def _check_diarization() -> None:
     try:
         from pyannote.audio import Pipeline  # type: ignore[import-not-found]
     except ImportError as e:
-        raise RuntimeError("pyannote-audio is not installed") from e
+        # Name what is missing: a dependency of pyannote-audio is as fatal
+        raise RuntimeError(f"pyannote-audio could not be loaded: {e}") from e
     model = settings.diarization_model
     try:
         pipeline = Pipeline.from_pretrained(model, token=settings.hf_token)
