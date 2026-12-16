@@ -150,7 +150,10 @@ def _run_model_checks(
             logger.info("Testing CLIP model...")
             start = time.time()
             try:
-                get_clip_backend(clip_model)
+                # Backends load their weights lazily (SigLIP on first use):
+                # encode once, so the model is really downloaded and loads
+                # with its tokenizer, not only constructed
+                get_clip_backend(clip_model).encode_text("a photo")
                 results["clip"] = {
                     "canLoad": True,
                     "error": None,

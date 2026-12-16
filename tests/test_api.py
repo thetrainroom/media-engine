@@ -185,7 +185,13 @@ def test_check_models_selection_loads_only_those(monkeypatch):
     from media_engine.routers import models as models_router
 
     loaded: list[str | None] = []
-    fake_clip = types.SimpleNamespace(get_clip_backend=lambda name=None: loaded.append(name))
+    encoded: list[str] = []
+
+    def fake_backend(name=None):
+        loaded.append(name)
+        return types.SimpleNamespace(encode_text=encoded.append)
+
+    fake_clip = types.SimpleNamespace(get_clip_backend=fake_backend)
     monkeypatch.setitem(sys.modules, "media_engine.extractors.clip", fake_clip)
     monkeypatch.setattr(models_router, "unload_clip_model", lambda: None)
 
@@ -194,3 +200,5 @@ def test_check_models_selection_loads_only_those(monkeypatch):
     assert models_router._model_check_status["t1"] == "complete"
     assert set(models_router._model_check_results["t1"]["results"]) == {"clip"}
     assert loaded == ["SigLIP2-B-16"]
+    # The weights are loaded (lazy backends only load when used)
+    assert encoded == ["a photo"]
