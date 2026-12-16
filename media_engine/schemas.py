@@ -310,6 +310,14 @@ class Metadata(BaseModel):
     stereo_3d: Stereo3D | None = None  # Stereoscopic 3D video info
 
 
+class TranscriptWord(BaseModel):
+    """One word with its timing."""
+
+    start: float
+    end: float
+    text: str
+
+
 class TranscriptSegment(BaseModel):
     """Single transcript segment."""
 
@@ -317,6 +325,8 @@ class TranscriptSegment(BaseModel):
     end: float
     text: str
     speaker: str | None = None  # Speaker ID from diarization (e.g., "SPEAKER_00")
+    # Per-word timing, only when the request asked for transcript_words
+    words: list[TranscriptWord] | None = None
 
 
 class TranscriptHints(BaseModel):

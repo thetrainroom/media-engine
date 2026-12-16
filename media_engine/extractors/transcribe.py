@@ -11,10 +11,19 @@ from pathlib import Path
 from typing import Any
 
 from media_engine.config import get_settings, has_cuda, is_apple_silicon
-from media_engine.schemas import SpeakerInfo, Transcript, TranscriptHints, TranscriptSegment
+from media_engine.schemas import SpeakerInfo, Transcript, TranscriptHints, TranscriptSegment, TranscriptWord
 
 # Progress callback type: (message, current, total) -> None
 ProgressCallback = Callable[[str, int | None, int | None], None]
+
+
+@dataclass(slots=True)
+class TranscriptionWord:
+    """One word with its timing (only when word timestamps were asked for)."""
+
+    start: float
+    end: float
+    text: str
 
 
 @dataclass(slots=True)
@@ -27,6 +36,19 @@ class TranscriptionSegment:
     start: float
     end: float
     text: str
+    words: list[TranscriptionWord] | None = None
+
+
+def _dict_words(segment: dict[str, Any]) -> list[TranscriptionWord] | None:
+    """Words of an mlx-whisper / openai-whisper segment, if it has them."""
+    words = segment.get("words")
+    if words is None:
+        return None
+    return [TranscriptionWord(start=float(w["start"]), end=float(w["end"]), text=str(w["word"]).strip()) for w in words]
+
+
+def _dict_segments(result: dict[str, Any]) -> list[TranscriptionSegment]:
+    return [TranscriptionSegment(start=s["start"], end=s["end"], text=s["text"].strip(), words=_dict_words(s)) for s in result.get("segments", [])]
 
 
 @dataclass(slots=True)
@@ -107,6 +129,7 @@ class TranscriptionBackend(ABC):
         model: str = "large-v3",
         language: str | None = None,
         initial_prompt: str | None = None,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         """Transcribe audio file.
 
@@ -115,6 +138,7 @@ class TranscriptionBackend(ABC):
             model: Whisper model name
             language: Force language (None for auto-detect)
             initial_prompt: Context prompt for better accuracy
+            word_timestamps: Also time each word (segment.words)
 
         Returns:
             TranscriptionResult with language, segments, and confidence
@@ -180,6 +204,7 @@ class WhisperMLX(TranscriptionBackend):
         model: str = "large-v3",
         language: str | None = None,
         initial_prompt: str | None = None,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         self._load_model(model)
 
@@ -188,14 +213,14 @@ class WhisperMLX(TranscriptionBackend):
             path_or_hf_repo=mlx_whisper_repo(model),
             language=language,
             initial_prompt=initial_prompt,
-            word_timestamps=False,
+            word_timestamps=word_timestamps,
             task="transcribe",  # Explicitly prevent translation to English
         )
 
         return TranscriptionResult(
             language=result.get("language", "unknown"),
             language_probability=result.get("language_probability", 0.0),
-            segments=[TranscriptionSegment(start=s["start"], end=s["end"], text=s["text"].strip()) for s in result.get("segments", [])],
+            segments=_dict_segments(result),
         )
 
 
@@ -227,6 +252,7 @@ class WhisperCUDA(TranscriptionBackend):
         model: str = "large-v3",
         language: str | None = None,
         initial_prompt: str | None = None,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         self._load_model(model)
 
@@ -234,14 +260,22 @@ class WhisperCUDA(TranscriptionBackend):
             audio_path,
             language=language,
             initial_prompt=initial_prompt,
-            word_timestamps=False,
+            word_timestamps=word_timestamps,
             task="transcribe",  # Explicitly prevent translation to English
         )
 
         return TranscriptionResult(
             language=info.language,
             language_probability=info.language_probability,
-            segments=[TranscriptionSegment(start=s.start, end=s.end, text=s.text.strip()) for s in segments],
+            segments=[
+                TranscriptionSegment(
+                    start=s.start,
+                    end=s.end,
+                    text=s.text.strip(),
+                    words=[TranscriptionWord(start=w.start, end=w.end, text=w.word.strip()) for w in s.words] if s.words is not None else None,
+                )
+                for s in segments
+            ],
         )
 
 
@@ -292,6 +326,7 @@ class WhisperCPU(TranscriptionBackend):
         model: str = "large-v3",
         language: str | None = None,
         initial_prompt: str | None = None,
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         self._load_model(model)
 
@@ -299,14 +334,14 @@ class WhisperCPU(TranscriptionBackend):
             audio_path,
             language=language,
             initial_prompt=initial_prompt,
-            word_timestamps=False,
+            word_timestamps=word_timestamps,
             task="transcribe",  # Explicitly prevent translation to English
         )
 
         return TranscriptionResult(
             language=result.get("language", "unknown"),
             language_probability=0.0,  # Not provided by openai-whisper
-            segments=[TranscriptionSegment(start=s["start"], end=s["end"], text=s["text"].strip()) for s in result.get("segments", [])],
+            segments=_dict_segments(result),
         )
 
 
@@ -533,6 +568,12 @@ def assign_speakers_to_segments(
     return result
 
 
+def _schema_words(segment: TranscriptionSegment) -> list[TranscriptWord] | None:
+    if segment.words is None:
+        return None
+    return [TranscriptWord(start=w.start, end=w.end, text=w.text) for w in segment.words]
+
+
 def extract_audio(video_path: str, output_path: str | None = None) -> str:
     """Extract audio from video file as 16kHz mono WAV.
 
@@ -578,6 +619,7 @@ def extract_transcript(
     language_hints: list[str] | None = None,
     context_hint: str | None = None,
     progress_callback: ProgressCallback | None = None,
+    word_timestamps: bool = False,
 ) -> Transcript:
     """Extract transcript from video file.
 
@@ -588,6 +630,8 @@ def extract_transcript(
         fallback_language: Fallback for short clips with low confidence
         language_hints: Language hints (not directly used by Whisper, but logged)
         context_hint: Context hint used as initial_prompt
+        word_timestamps: Also time each word (segments[].words), for cutting
+            between words
 
     Returns:
         Transcript object with segments and metadata
@@ -649,6 +693,7 @@ def extract_transcript(
             model=model,
             language=use_language,
             initial_prompt=context_hint,
+            word_timestamps=word_timestamps,
         )
 
         # Run diarization if available
@@ -662,7 +707,7 @@ def extract_transcript(
         if diarization is not None:
             # Assign speakers to segments
             segments_with_speakers = assign_speakers_to_segments(result.segments, diarization)
-            segments = [TranscriptSegment(start=s.start, end=s.end, text=s.text, speaker=speaker) for s, speaker in segments_with_speakers]
+            segments = [TranscriptSegment(start=s.start, end=s.end, text=s.text, speaker=speaker, words=_schema_words(s)) for s, speaker in segments_with_speakers]
             speaker_count = diarization.speaker_count
             logger.info(f"Diarization complete: {speaker_count} speakers detected")
 
@@ -683,7 +728,7 @@ def extract_transcript(
                 ]
                 logger.info(f"Built {len(speakers)} SpeakerInfo entries with embeddings")
         else:
-            segments = [TranscriptSegment(start=s.start, end=s.end, text=s.text) for s in result.segments]
+            segments = [TranscriptSegment(start=s.start, end=s.end, text=s.text, words=_schema_words(s)) for s in result.segments]
 
         return Transcript(
             language=result.language,

@@ -63,6 +63,9 @@ class BatchRequest(BaseModel):
     language: str | None = None  # Force specific language (ISO 639-1 code, e.g., "en", "no")
     language_hints: list[str] | None = None  # Hints (currently unused by Whisper)
     context_hint: str | None = None
+    # Also time each word of the transcript (segments[].words), e.g. to cut
+    # between words. Costs a little extra Whisper time.
+    transcript_words: bool = False
     # Context for Qwen VLM - per-file context mapping (file path -> context dict)
     # Example: {"/path/video1.mp4": {"location": "Oslo"}, "/path/video2.mp4": {"location": "Bergen"}}
     contexts: dict[str, dict[str, str]] | None = None

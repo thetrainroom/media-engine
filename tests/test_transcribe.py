@@ -102,7 +102,7 @@ class FakeBackend:
         self.calls.append(("detect", None))
         return self.language, self.probability
 
-    def transcribe(self, audio_path, model="large-v3", language=None, initial_prompt=None):
+    def transcribe(self, audio_path, model="large-v3", language=None, initial_prompt=None, word_timestamps=False):
         from media_engine.extractors.transcribe import TranscriptionResult, TranscriptionSegment
 
         self.calls.append(("transcribe", language))
@@ -178,3 +178,25 @@ def test_read_audio_head_reads_only_the_start(tmp_path):
     head = read_audio_head(str(path))
     assert len(head) == 16000 * 30
     assert abs(float(head[0]) - 0.5) < 1e-6
+
+
+def test_word_timestamps_are_passed_through(monkeypatch, tmp_path):
+    """transcript_words asks the backend for word timing and keeps the words."""
+    from media_engine.extractors.transcribe import TranscriptionResult, TranscriptionSegment, TranscriptionWord
+
+    class WordBackend(FakeBackend):
+        def transcribe(self, audio_path, model="large-v3", language=None, initial_prompt=None, word_timestamps=False):
+            self.calls.append(("transcribe", word_timestamps))
+            words = [TranscriptionWord(0.0, 0.4, "Guten"), TranscriptionWord(0.5, 0.9, "Tag.")] if word_timestamps else None
+            return TranscriptionResult(language="de", language_probability=0.0, segments=[TranscriptionSegment(0.0, 0.9, "Guten Tag.", words)])
+
+    backend = WordBackend("de", 0.9)
+    video = _fake_transcription(monkeypatch, tmp_path, backend, duration=30.0)
+
+    with_words = extract_transcript(video, model="large-v3", word_timestamps=True)
+    assert backend.calls[-1] == ("transcribe", True)
+    assert [(w.text, w.start) for w in with_words.segments[0].words] == [("Guten", 0.0), ("Tag.", 0.5)]
+
+    plain = extract_transcript(video, model="large-v3")
+    assert plain.segments[0].words is None
+    assert "words" not in plain.segments[0].model_dump(exclude_none=True)

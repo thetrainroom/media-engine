@@ -77,6 +77,7 @@ Create a new batch extraction job.
 | `language` | string | null | Force language for Whisper (ISO 639-1 code, e.g., "en", "no") |
 | `language_hints` | string[] | null | Language hints (currently unused by Whisper) |
 | `context_hint` | string | null | Context hint for Whisper initial prompt |
+| `transcript_words` | bool | false | Also time each transcript word (`segments[].words`: `start`, `end`, `text`), e.g. to cut between words; a little more Whisper time |
 | `contexts` | object | null | Per-file context for Qwen (file path -> context dict) |
 | `visual_timestamps` | object | null | Per-file timestamps for visual/VLM analysis (file path -> float[]) |
 | `visual_strategy` | object | null | Per-file Qwen strategy override (file path -> "single", "context", "batch", or "batch_context") |

@@ -1122,6 +1122,7 @@ def run_batch_job(batch_id: str, request: BatchRequest) -> None:
                             fallback_language=settings.fallback_language,
                             language_hints=request.language_hints,
                             context_hint=request.context_hint,
+                            word_timestamps=request.transcript_words,
                         )
                         update_file_status(
                             i,
