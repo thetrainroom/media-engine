@@ -1005,6 +1005,7 @@ Whisper transcription with optional speaker diarization (requires HuggingFace to
 
 - `speaker_count`/`speakers` are `null` when diarization is disabled (no HF token). Speaker `embedding` is a 256-dim voice embedding centroid from pyannote.
 - `segments[].speaker` is `null` when diarization is disabled.
+- `confidence` is the language detection's probability when the language was detected (Whisper looks at the first 30 s); with a forced `language` it is what the backend reports (often 0).
 - `hints_used.fallback_applied` is `true` when language detection confidence was <0.7 on a clip shorter than 15s and the configured `fallback_language` was used instead.
 
 ---

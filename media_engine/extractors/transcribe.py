@@ -78,6 +78,24 @@ class DiarizationResult:
 
 logger = logging.getLogger(__name__)
 
+# Whisper detects the language from the first 30 seconds of audio
+LANGUAGE_DETECTION_SECONDS = 30
+WHISPER_SAMPLE_RATE = 16000
+
+
+def read_audio_head(audio_path: str, seconds: float = LANGUAGE_DETECTION_SECONDS) -> Any:
+    """The first `seconds` of a 16 kHz mono 16-bit WAV (from extract_audio) as
+    float32 samples in [-1, 1], without reading the rest of the file."""
+    import wave
+
+    import numpy as np
+
+    with wave.open(audio_path, "rb") as wav:
+        if wav.getsampwidth() != 2 or wav.getnchannels() != 1:
+            raise ValueError(f"Expected 16-bit mono WAV: {audio_path}")
+        frames = wav.readframes(int(seconds * wav.getframerate()))
+    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
 
 class TranscriptionBackend(ABC):
     """Abstract base class for transcription backends."""
@@ -103,6 +121,15 @@ class TranscriptionBackend(ABC):
         """
         pass
 
+    def detect_language(self, audio_path: str, model: str = "large-v3") -> tuple[str, float]:
+        """Detect the spoken language from the start of the audio.
+
+        Returns (language code, probability). Backends override this to look
+        at the first 30 seconds only; this fallback transcribes the file.
+        """
+        result = self.transcribe(audio_path, model=model, language=None, initial_prompt=None)
+        return result.language, result.language_probability
+
 
 # MLX community repos usually follow "mlx-community/whisper-{model}-mlx";
 # models whose repo deviates from that pattern are mapped here.
@@ -111,12 +138,33 @@ MLX_WHISPER_REPO_OVERRIDES: dict[str, str] = {
 }
 
 
+def mlx_whisper_repo(model: str) -> str:
+    """The mlx-community repo holding a Whisper model's MLX weights."""
+    return MLX_WHISPER_REPO_OVERRIDES.get(model, f"mlx-community/whisper-{model}-mlx")
+
+
 class WhisperMLX(TranscriptionBackend):
     """Apple Silicon backend using mlx-whisper."""
 
     def __init__(self) -> None:
         self._model: Any = None
         self._model_name: str | None = None
+
+    def detect_language(self, audio_path: str, model: str = "large-v3") -> tuple[str, float]:
+        # Same steps as mlx_whisper.transcribe's own detection, on the first
+        # 30 s only, and keeping the probability it throws away
+        import mlx.core as mx  # type: ignore[import-not-found]
+        from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim  # type: ignore[import-not-found]
+        from mlx_whisper.transcribe import ModelHolder  # type: ignore[import-not-found]
+
+        whisper = ModelHolder.get_model(mlx_whisper_repo(model), mx.float16)
+        if not whisper.is_multilingual:
+            return "en", 1.0
+        mel = log_mel_spectrogram(read_audio_head(audio_path), n_mels=whisper.dims.n_mels, padding=N_SAMPLES)
+        segment = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
+        _, probs = whisper.detect_language(segment)
+        language = max(probs, key=probs.get)
+        return language, float(probs[language])
 
     def _load_model(self, model: str) -> None:
         if self._model is None or self._model_name != model:
@@ -137,7 +185,7 @@ class WhisperMLX(TranscriptionBackend):
 
         result: dict[str, Any] = self._model.transcribe(
             audio_path,
-            path_or_hf_repo=MLX_WHISPER_REPO_OVERRIDES.get(model, f"mlx-community/whisper-{model}-mlx"),
+            path_or_hf_repo=mlx_whisper_repo(model),
             language=language,
             initial_prompt=initial_prompt,
             word_timestamps=False,
@@ -165,6 +213,13 @@ class WhisperCUDA(TranscriptionBackend):
             self._model = WhisperModel(model, device="cuda", compute_type="float16")
             self._model_name = model
             logger.info(f"Loaded faster-whisper model: {model}")
+
+    def detect_language(self, audio_path: str, model: str = "large-v3") -> tuple[str, float]:
+        # faster-whisper detects the language before returning; the segments
+        # are a lazy generator, so nothing is transcribed when it isn't read
+        self._load_model(model)
+        _, info = self._model.transcribe(read_audio_head(audio_path), language=None, task="transcribe")
+        return info.language, float(info.language_probability)
 
     def transcribe(
         self,
@@ -218,6 +273,18 @@ class WhisperCPU(TranscriptionBackend):
             self._model = whisper.load_model(actual_model)
             self._model_name = actual_model
             logger.info(f"Loaded openai-whisper model: {actual_model}")
+
+    def detect_language(self, audio_path: str, model: str = "large-v3") -> tuple[str, float]:
+        import whisper  # type: ignore[import-not-found]
+
+        self._load_model(model)
+        if not self._model.is_multilingual:
+            return "en", 1.0
+        audio = whisper.pad_or_trim(read_audio_head(audio_path))
+        mel = whisper.log_mel_spectrogram(audio, n_mels=self._model.dims.n_mels).to(self._model.device)
+        _, probs = self._model.detect_language(mel)
+        language = max(probs, key=probs.get)
+        return language, float(probs[language])
 
     def transcribe(
         self,
@@ -552,16 +619,16 @@ def extract_transcript(
         # Determine language
         use_language = language
         fallback_applied = False
+        detection_confidence: float | None = None
 
         if use_language is None:
-            # First pass: detect language
+            # Detect the language from the start of the audio (Whisper looks
+            # at the first 30 s), not with a whole extra transcription
             if progress_callback:
                 progress_callback("Detecting language...", None, None)
             logger.info("Detecting language...")
-            detect_result = backend.transcribe(audio_path, model=model, language=None, initial_prompt=None)
-
-            detected_lang = detect_result.language
-            confidence = detect_result.language_probability
+            detected_lang, confidence = backend.detect_language(audio_path, model=model)
+            detection_confidence = confidence
 
             logger.info(f"Detected language: {detected_lang} (confidence: {confidence:.2f})")
 
@@ -620,7 +687,9 @@ def extract_transcript(
 
         return Transcript(
             language=result.language,
-            confidence=result.language_probability,
+            # A forced-language pass has no confidence of its own (0.0 on
+            # MLX and CPU): report the detection's
+            confidence=detection_confidence if detection_confidence is not None else result.language_probability,
             duration=audio_duration,
             speaker_count=speaker_count,
             speakers=speakers,
