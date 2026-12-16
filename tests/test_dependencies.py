@@ -21,6 +21,7 @@ class TestBaseDependencies:
             "deepface",
             "tf_keras",
             "transformers",
+            "sentencepiece",
             "easyocr",
             "psutil",
             "langdetect",

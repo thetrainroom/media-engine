@@ -27,6 +27,7 @@ dependencies = [
     "deepface>=0.0.79",
     "tf-keras>=2.16.0",  # Required by deepface with TensorFlow 2.16+
     "transformers>=5.2.0",  # Required for Qwen 3.5/3.6 VLM and SigLIP2
+    "sentencepiece>=0.2.0",  # SigLIP2-B-16 loads as model type "siglip", whose tokenizer needs it
     "easyocr>=1.7.0",
     "psutil>=5.9.0",
     "langdetect>=1.0.9",
