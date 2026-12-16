@@ -8,14 +8,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from media_engine import __version__
-from media_engine.config import get_settings, get_vram_summary
+from media_engine.config import get_instance_id, get_log_path, get_settings, get_vram_summary
 from media_engine.schemas import HealthResponse
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
-
-LOG_FILE = "/tmp/media_engine.log"
-
 
 @router.get("/health", response_model=HealthResponse)
 async def health():
@@ -25,6 +22,7 @@ async def health():
         status="ok",
         version=__version__,
         api_version=settings.api_version,
+        instance=get_instance_id(),
     )
 
 
@@ -43,9 +41,10 @@ async def get_logs(
         Dict with log lines and metadata
     """
     lines = min(lines, 1000)  # Cap at 1000 lines
+    log_file = str(get_log_path())
 
-    if not os.path.exists(LOG_FILE):
-        return {"lines": [], "total": 0, "returned": 0, "file": LOG_FILE}
+    if not os.path.exists(log_file):
+        return {"lines": [], "total": 0, "returned": 0, "file": log_file}
 
     try:
         # Use tail to efficiently read last N lines without loading entire file
@@ -53,7 +52,7 @@ async def get_logs(
         read_lines = lines * 10 if level else lines
 
         result = subprocess.run(
-            ["tail", "-n", str(read_lines), LOG_FILE],
+            ["tail", "-n", str(read_lines), log_file],
             capture_output=True,
             text=True,
             timeout=5,
@@ -75,7 +74,7 @@ async def get_logs(
             "lines": all_lines,
             "total": len(all_lines),  # Note: this is approximate when using tail
             "returned": len(all_lines),
-            "file": LOG_FILE,
+            "file": log_file,
         }
     except subprocess.TimeoutExpired:
         raise HTTPException(status_code=500, detail="Timeout reading logs")

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import platform
 from enum import StrEnum
 from functools import lru_cache
@@ -18,6 +19,20 @@ logger = logging.getLogger(__name__)
 
 # Config file location
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "polybos" / "config.json"
+
+# Log file location
+DEFAULT_LOG_PATH = Path("/tmp/media_engine.log")
+
+# Environment variables an app sets when it starts its own engine, so two apps
+# (e.g. Media Manager and Polybos Editor) can each run one without sharing
+# settings or logs:
+# - MEDIA_ENGINE_CONFIG: settings file (default ~/.config/polybos/config.json)
+# - MEDIA_ENGINE_LOG: log file (default /tmp/media_engine.log)
+# - MEDIA_ENGINE_INSTANCE: an identifier /health reports, so an app can tell
+#   the engine it started from another one; /shutdown then requires it too
+CONFIG_PATH_ENV = "MEDIA_ENGINE_CONFIG"
+LOG_PATH_ENV = "MEDIA_ENGINE_LOG"
+INSTANCE_ENV = "MEDIA_ENGINE_INSTANCE"
 
 # API version reported via /health and /settings. Code-owned: the engine
 # always reports the version it implements, regardless of what an older
@@ -193,20 +208,32 @@ class Settings(BaseModel):
 
 
 def get_config_path() -> Path:
-    """Get the config file path."""
-    return DEFAULT_CONFIG_PATH
+    """Get the config file path ($MEDIA_ENGINE_CONFIG, or the default)."""
+    override = os.environ.get(CONFIG_PATH_ENV)
+    return Path(override).expanduser() if override else DEFAULT_CONFIG_PATH
+
+
+def get_log_path() -> Path:
+    """Get the log file path ($MEDIA_ENGINE_LOG, or the default)."""
+    override = os.environ.get(LOG_PATH_ENV)
+    return Path(override).expanduser() if override else DEFAULT_LOG_PATH
+
+
+def get_instance_id() -> str | None:
+    """The identifier the app that started this engine gave it, if any."""
+    return os.environ.get(INSTANCE_ENV) or None
 
 
 def load_config_from_file(config_path: Path | None = None) -> dict[str, Any]:
     """Load configuration from JSON file.
 
     Args:
-        config_path: Optional path to config file. Defaults to ~/.config/polybos/config.json
+        config_path: Optional path to config file. Defaults to get_config_path()
 
     Returns:
         Dictionary of settings (empty if file doesn't exist)
     """
-    path = config_path or DEFAULT_CONFIG_PATH
+    path = config_path or get_config_path()
 
     if not path.exists():
         return {}
@@ -224,9 +251,9 @@ def save_config_to_file(settings: Settings, config_path: Path | None = None) -> 
 
     Args:
         settings: Settings instance to save
-        config_path: Optional path to config file. Defaults to ~/.config/polybos/config.json
+        config_path: Optional path to config file. Defaults to get_config_path()
     """
-    path = config_path or DEFAULT_CONFIG_PATH
+    path = config_path or get_config_path()
 
     # Create directory if needed
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -253,7 +280,7 @@ def get_settings() -> Settings:
         config_data.pop("api_version", None)
         _settings = Settings(**config_data)
         if config_data:
-            logger.info(f"Loaded settings from {DEFAULT_CONFIG_PATH}")
+            logger.info(f"Loaded settings from {get_config_path()}")
         else:
             logger.info("Using default settings")
 

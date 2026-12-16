@@ -542,6 +542,8 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     api_version: str
+    instance: str | None = None
+    """Identifier given by the app that started the engine (MEDIA_ENGINE_INSTANCE)."""
 
 
 class SettingsResponse(BaseModel):

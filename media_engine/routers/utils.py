@@ -6,19 +6,28 @@ import signal
 import threading
 import time
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
+
+from media_engine.config import get_instance_id
 
 router = APIRouter(tags=["utils"])
 logger = logging.getLogger(__name__)
 
 
 @router.post("/shutdown")
-async def shutdown_engine():
+async def shutdown_engine(x_engine_instance: str | None = Header(default=None)):
     """Gracefully shutdown the engine.
 
     Call this before killing the process to ensure clean resource cleanup.
+    An engine started with MEDIA_ENGINE_INSTANCE only shuts down for a request
+    carrying the same value in the X-Engine-Instance header, so one app can't
+    stop another app's engine.
     """
     from media_engine.app import cleanup_resources
+
+    instance = get_instance_id()
+    if instance is not None and x_engine_instance != instance:
+        raise HTTPException(status_code=403, detail="Not this engine's instance")
 
     logger.info("Shutdown requested via API")
     cleanup_resources()

@@ -4,6 +4,15 @@ Base URL: `http://localhost:8001`
 
 Interactive documentation available at `/docs` (Swagger UI) when server is running.
 
+**Environment.** An app that starts its own engine can give it its own files, so two apps can
+each run one at the same time:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `MEDIA_ENGINE_CONFIG` | `~/.config/polybos/config.json` | Settings file (`GET`/`PUT /settings`) |
+| `MEDIA_ENGINE_LOG` | `/tmp/media_engine.log` | Log file (`GET /logs`) |
+| `MEDIA_ENGINE_INSTANCE` | unset | Identifier `/health` reports; `/shutdown` then requires it |
+
 Input files can be **video**, **image**, or **audio** (detected by extension). Extractors that don't apply to a media type are skipped automatically (e.g., no VAD/scenes/transcript for images; images are analyzed as a single frame at t=0).
 
 ---
@@ -247,9 +256,13 @@ Health check.
 {
   "status": "ok",
   "version": "0.3.0",
-  "api_version": "1.1"
+  "api_version": "1.1",
+  "instance": "a1b2c3"
 }
 ```
+
+`instance` is `MEDIA_ENGINE_INSTANCE` (`null` when unset): an app checks it before treating an
+engine on a port as the one it started.
 
 `api_version >= "1.1"` signals the fixed-rate CLIP sampling and extended motion feature fields are available.
 
@@ -257,7 +270,7 @@ Health check.
 
 ### GET /logs
 
-Get recent log entries for debugging. Reads from `/tmp/media_engine.log`.
+Get recent log entries for debugging. Reads from the log file (`/tmp/media_engine.log`, or `MEDIA_ENGINE_LOG`).
 
 **Query Parameters:**
 
@@ -409,7 +422,7 @@ Get current settings. Sensitive values (like HuggingFace token) are masked.
 
 ### PUT /settings
 
-Update settings. Only provided fields are updated. Changes persist to `~/.config/polybos/config.json`.
+Update settings. Only provided fields are updated. Changes persist to the settings file (`~/.config/polybos/config.json`, or `MEDIA_ENGINE_CONFIG`).
 
 **Request Body:**
 ```json
@@ -510,6 +523,9 @@ The embedding is normalized. Dimensions by model: 768 (SigLIP2-B-16), 1152 (SigL
 ### POST /shutdown
 
 Gracefully shutdown the engine (unloads all models, then exits the process).
+
+When the engine was started with `MEDIA_ENGINE_INSTANCE`, the request must carry the same value in
+the `X-Engine-Instance` header; otherwise it gets `403` and the engine keeps running.
 
 **Response:**
 ```json

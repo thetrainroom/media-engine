@@ -78,7 +78,7 @@ POST   /batch                    # Create batch extraction job (queued if one is
 GET    /batch/{id}               # Get batch status and results (?status_only=true for polling)
 DELETE /batch/{id}               # Delete a batch job and free memory
 GET    /health                   # Health check
-GET    /logs                     # Recent log entries (from /tmp/media_engine.log)
+GET    /logs                     # Recent log entries (from /tmp/media_engine.log or $MEDIA_ENGINE_LOG)
 GET    /hardware                 # Hardware capabilities and auto-selected models
 GET    /settings                 # Get settings (hf_token masked)
 PUT    /settings                 # Update settings (persists to config file)
@@ -242,7 +242,7 @@ The exact JSON shape of each result key is documented in **API.md → Extractor 
 
 ## Configuration
 
-Settings are stored in `~/.config/polybos/config.json`. The frontend can read/write this file (or use GET/PUT `/settings`).
+Settings are stored in `~/.config/polybos/config.json` (`$MEDIA_ENGINE_CONFIG` overrides it, as `$MEDIA_ENGINE_LOG` does the log file; see API.md). The frontend can read/write this file (or use GET/PUT `/settings`).
 
 ```json
 {

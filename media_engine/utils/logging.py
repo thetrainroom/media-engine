@@ -27,7 +27,9 @@ def setup_logging() -> logging.handlers.QueueListener:
     queue_handler = logging.handlers.QueueHandler(log_queue)
 
     # Always log to file (this is the only output when running non-interactively)
-    file_handler = logging.FileHandler("/tmp/media_engine.log")
+    from media_engine.config import get_log_path
+
+    file_handler = logging.FileHandler(get_log_path())
     log_formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     file_handler.setFormatter(log_formatter)
 

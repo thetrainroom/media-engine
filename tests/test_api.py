@@ -124,3 +124,47 @@ def test_settings_v11_roundtrip(client):
             "motion_features_enabled": original["motion_features_enabled"],
         },
     )
+
+
+def test_config_and_log_paths_follow_the_environment(tmp_path, monkeypatch):
+    """An app that starts its own engine gives it its own settings and log file."""
+    from media_engine.config import (
+        DEFAULT_CONFIG_PATH,
+        DEFAULT_LOG_PATH,
+        Settings,
+        get_config_path,
+        get_log_path,
+        load_config_from_file,
+        save_config_to_file,
+    )
+
+    monkeypatch.delenv("MEDIA_ENGINE_CONFIG", raising=False)
+    monkeypatch.delenv("MEDIA_ENGINE_LOG", raising=False)
+    assert get_config_path() == DEFAULT_CONFIG_PATH
+    assert get_log_path() == DEFAULT_LOG_PATH
+
+    config = tmp_path / "editor" / "engine-config.json"
+    monkeypatch.setenv("MEDIA_ENGINE_CONFIG", str(config))
+    monkeypatch.setenv("MEDIA_ENGINE_LOG", str(tmp_path / "engine.log"))
+    assert get_config_path() == config
+    assert get_log_path() == tmp_path / "engine.log"
+
+    save_config_to_file(Settings(clip_model="SigLIP2-B-16"))
+    assert config.exists()
+    assert load_config_from_file()["clip_model"] == "SigLIP2-B-16"
+
+
+def test_health_reports_the_instance(client, monkeypatch):
+    """/health names the instance the app gave the engine, so it can recognise it."""
+    monkeypatch.delenv("MEDIA_ENGINE_INSTANCE", raising=False)
+    assert client.get("/health").json()["instance"] is None
+
+    monkeypatch.setenv("MEDIA_ENGINE_INSTANCE", "manager-1234")
+    assert client.get("/health").json()["instance"] == "manager-1234"
+
+
+def test_shutdown_needs_the_instance(client, monkeypatch):
+    """An engine started with an instance id ignores other apps' shutdown requests."""
+    monkeypatch.setenv("MEDIA_ENGINE_INSTANCE", "manager-1234")
+    assert client.post("/shutdown").status_code == 403
+    assert client.post("/shutdown", headers={"X-Engine-Instance": "editor-5678"}).status_code == 403
