@@ -202,3 +202,36 @@ def test_check_models_selection_loads_only_those(monkeypatch):
     assert loaded == ["SigLIP2-B-16"]
     # The weights are loaded (lazy backends only load when used)
     assert encoded == ["a photo"]
+
+
+def test_check_models_without_selection_skips_diarization(monkeypatch):
+    """Diarization needs a token, so it is only checked when asked for."""
+    import sys
+    import types
+
+    from media_engine.routers import models as models_router
+
+    fake_clip = types.SimpleNamespace(get_clip_backend=lambda name=None: types.SimpleNamespace(encode_text=lambda t: None))
+    monkeypatch.setitem(sys.modules, "media_engine.extractors.clip", fake_clip)
+    monkeypatch.setattr(models_router, "unload_clip_model", lambda: None)
+    checked: list[str] = []
+    monkeypatch.setattr(models_router, "_check_diarization", lambda: checked.append("diarization"))
+
+    models_router._run_model_checks("t2", {"clip"}, None)
+    assert checked == []
+    models_router._run_model_checks("t3", {"diarization"}, None)
+    assert checked == ["diarization"]
+    assert models_router._model_check_results["t3"]["results"]["diarization"]["canLoad"] is True
+
+
+def test_diarization_check_names_a_missing_token(monkeypatch):
+    from media_engine.routers import models as models_router
+
+    monkeypatch.setattr(
+        "media_engine.config.get_settings",
+        lambda: __import__("types").SimpleNamespace(hf_token=None, diarization_model="x/y"),
+    )
+    models_router._run_model_checks("t4", {"diarization"}, None)
+    result = models_router._model_check_results["t4"]["results"]["diarization"]
+    assert result["canLoad"] is False
+    assert "token" in result["error"]

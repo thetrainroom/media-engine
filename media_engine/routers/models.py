@@ -25,7 +25,11 @@ _model_check_results: dict[str, dict] = {}
 _model_check_status: dict[str, str] = {}  # "running", "complete", "error"
 
 
-MODEL_KEYS = ("qwen_2b", "whisper_large", "clip", "yolo", "faces")
+MODEL_KEYS = ("qwen_2b", "whisper_large", "clip", "yolo", "faces", "diarization")
+
+# Checked when no selection is given. Speaker diarization needs a Hugging
+# Face token and accepted model terms, so it is only checked when asked for.
+DEFAULT_MODEL_KEYS = ("qwen_2b", "whisper_large", "clip", "yolo", "faces")
 
 
 class ModelCheckRequest(BaseModel):
@@ -33,6 +37,29 @@ class ModelCheckRequest(BaseModel):
 
     models: list[str] | None = None
     clip_model: str | None = None
+
+
+def _check_diarization() -> None:
+    """Load the diarization pipeline; raise with a reason a person can act on."""
+    from media_engine.config import get_settings
+
+    settings = get_settings()
+    if not settings.hf_token:
+        raise RuntimeError("No Hugging Face token set")
+    try:
+        from pyannote.audio import Pipeline  # type: ignore[import-not-found]
+    except ImportError as e:
+        raise RuntimeError("pyannote-audio is not installed") from e
+    model = settings.diarization_model
+    try:
+        pipeline = Pipeline.from_pretrained(model, token=settings.hf_token)
+    except Exception as e:
+        text = str(e)
+        if any(s in text for s in ("401", "403", "gated", "accept", "Unauthorized", "restricted")):
+            raise RuntimeError(f"No access to {model}: accept its terms at https://huggingface.co/{model} with the account the token belongs to") from e
+        raise
+    if pipeline is None:
+        raise RuntimeError(f"No access to {model}: accept its terms at https://huggingface.co/{model} with the account the token belongs to")
 
 
 def _run_model_checks(
@@ -50,7 +77,7 @@ def _run_model_checks(
     from media_engine.extractors.objects_qwen import _get_qwen_model
 
     def wanted(key: str) -> bool:
-        return models is None or key in models
+        return key in models if models is not None else key in DEFAULT_MODEL_KEYS
 
     results: dict[str, dict] = {}
     _model_check_status[check_id] = "running"
@@ -219,6 +246,26 @@ def _run_model_checks(
                 unload_face_model()
             except Exception as e:
                 results["faces"] = {
+                    "canLoad": False,
+                    "error": str(e),
+                    "loadTimeSeconds": round(time.time() - start, 1),
+                }
+
+        # Speaker diarization (pyannote): loads the pipeline with the token,
+        # which downloads it once the model's terms are accepted
+        if wanted("diarization"):
+            logger.info("Testing speaker diarization model...")
+            start = time.time()
+            try:
+                results["diarization"] = {
+                    "canLoad": True,
+                    "error": None,
+                    "loadTimeSeconds": 0,
+                }
+                _check_diarization()
+                results["diarization"]["loadTimeSeconds"] = round(time.time() - start, 1)
+            except Exception as e:
+                results["diarization"] = {
                     "canLoad": False,
                     "error": str(e),
                     "loadTimeSeconds": round(time.time() - start, 1),

@@ -363,7 +363,7 @@ Loading a model downloads it if it isn't cached, so this is also how an app fetc
 }
 ```
 
-`models` takes any of `qwen_2b`, `whisper_large`, `clip`, `yolo`, `faces` (an unknown key is a 400). `clip_model` is the CLIP model to load instead of the configured one.
+`models` takes any of `qwen_2b`, `whisper_large`, `clip`, `yolo`, `faces`, `diarization` (an unknown key is a 400). Without `models`, all but `diarization` are checked. `diarization` loads the speaker diarization pipeline with the Hugging Face token from `PUT /settings`; its error says what is missing (token, pyannote-audio, or access to the gated model). `clip_model` is the CLIP model to load instead of the configured one.
 
 **Response:**
 ```json
