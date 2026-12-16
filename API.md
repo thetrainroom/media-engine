@@ -353,6 +353,18 @@ Get hardware capabilities and auto-selected models.
 
 Start a background check of which models can actually load on this machine. Returns immediately; poll `GET /check-models/{check_id}` for results. Takes 30-60 seconds to complete.
 
+Loading a model downloads it if it isn't cached, so this is also how an app fetches its models. The body is optional; without one every model is checked with the configured CLIP model.
+
+**Request (optional):**
+```json
+{
+  "models": ["whisper_large", "clip"],
+  "clip_model": "SigLIP2-B-16"
+}
+```
+
+`models` takes any of `qwen_2b`, `whisper_large`, `clip`, `yolo`, `faces` (an unknown key is a 400). `clip_model` is the CLIP model to load instead of the configured one.
+
 **Response:**
 ```json
 {

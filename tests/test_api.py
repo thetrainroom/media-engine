@@ -168,3 +168,29 @@ def test_shutdown_needs_the_instance(client, monkeypatch):
     monkeypatch.setenv("MEDIA_ENGINE_INSTANCE", "manager-1234")
     assert client.post("/shutdown").status_code == 403
     assert client.post("/shutdown", headers={"X-Engine-Instance": "editor-5678"}).status_code == 403
+
+
+def test_check_models_rejects_unknown_models(client):
+    """A selection naming an unknown model is refused before anything loads."""
+    response = client.post("/check-models", json={"models": ["whisper_large", "nonsense"]})
+    assert response.status_code == 400
+    assert "nonsense" in response.json()["detail"]
+
+
+def test_check_models_selection_loads_only_those(monkeypatch):
+    """Only the selected models are checked, and CLIP loads the requested model."""
+    import sys
+    import types
+
+    from media_engine.routers import models as models_router
+
+    loaded: list[str | None] = []
+    fake_clip = types.SimpleNamespace(get_clip_backend=lambda name=None: loaded.append(name))
+    monkeypatch.setitem(sys.modules, "media_engine.extractors.clip", fake_clip)
+    monkeypatch.setattr(models_router, "unload_clip_model", lambda: None)
+
+    models_router._run_model_checks("t1", {"clip"}, "SigLIP2-B-16")
+
+    assert models_router._model_check_status["t1"] == "complete"
+    assert set(models_router._model_check_results["t1"]["results"]) == {"clip"}
+    assert loaded == ["SigLIP2-B-16"]
