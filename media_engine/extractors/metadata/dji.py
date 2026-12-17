@@ -139,6 +139,21 @@ def _parse_color_from_comment(comment: str) -> str | None:
     return None
 
 
+def _color_from_tags(tags: dict[str, str]) -> str | None:
+    """The colour mode a DJI camera wrote into the file.
+
+    Newer cameras (Osmo Pocket 4/4P and others) write their own tag,
+    "com.dji.camera.ColorGammaSxS" = "D-Log" / "D-Log M" / "HLG" / "Normal";
+    older Pockets write it in the comment tag ("DE=D-Log, ..."). Both cameras
+    report the video stream as bt709 whatever they record, so this is the
+    only place log shows. "Normal" says nothing beyond bt709.
+    """
+    gamma = (tags.get("com.dji.camera.colorgammasxs") or "").strip()
+    if gamma and gamma.lower() != "normal":
+        return gamma
+    return _parse_color_from_comment(tags.get("comment", ""))
+
+
 def _parse_srt_sidecar(video_path: str) -> SidecarMetadata | None:
     """Parse DJI SRT sidecar file for GPS and telemetry.
 
@@ -337,9 +352,8 @@ class DJIExtractor:
         if sidecar and sidecar.color_space:
             color_space = sidecar.color_space
         else:
-            # Try parsing from comment tag (DJI Pocket/Osmo)
-            comment = tags.get("comment", "")
-            color_mode = _parse_color_from_comment(comment)
+            # The camera's own tag, or the comment tag (DJI Pocket/Osmo)
+            color_mode = _color_from_tags(tags)
             if color_mode:
                 color_space = ColorSpace(
                     transfer=color_mode,

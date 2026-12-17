@@ -75,6 +75,9 @@ class BatchRequest(BaseModel):
     # Optional LUT path for visual analysis (e.g., for log footage color correction)
     # Applied to extracted frames before sending to Qwen
     lut_path: str | None = None
+    # Per-file LUT (file path -> LUT path), for batches that mix log and
+    # Rec.709 footage; a file not in it gets lut_path
+    lut_paths: dict[str, str] | None = None
     # Per-file batch overlap setting for visual analysis (file path -> bool)
     # When True, batches overlap by 1 frame for visual continuity (useful for unstable camera)
     # Example: {"/path/shaky_video.mp4": True}

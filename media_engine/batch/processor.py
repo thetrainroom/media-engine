@@ -33,6 +33,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def file_lut_path(request: BatchRequest, file_path: str) -> str | None:
+    """The LUT for a file's frames: its own, else the batch's."""
+    if request.lut_paths and file_path in request.lut_paths:
+        return request.lut_paths[file_path]
+    return request.lut_path
+
+
 def run_batch_job(batch_id: str, request: BatchRequest) -> None:
     """Run batch extraction - processes all files per extractor stage.
 
@@ -1042,13 +1049,14 @@ def run_batch_job(batch_id: str, request: BatchRequest) -> None:
                     file_context = request.contexts.get(file_path) if request.contexts else None
                     file_batch_overlap = request.visual_batch_overlap.get(file_path, False) if request.visual_batch_overlap else False
                     file_strategy = request.visual_strategy.get(file_path) if request.visual_strategy else None
-                    logger.info(f"Calling Qwen for {fname}: context={file_context}, lut_path={request.lut_path}, batch_overlap={file_batch_overlap}, strategy={file_strategy}")
+                    file_lut = file_lut_path(request, file_path)
+                    logger.info(f"Calling Qwen for {fname}: context={file_context}, lut_path={file_lut}, batch_overlap={file_batch_overlap}, strategy={file_strategy}")
                     visual_result = extract_objects_qwen(
                         file_path,
                         timestamps=timestamps,
                         model_name=qwen_model,
                         context=file_context,
-                        lut_path=request.lut_path,
+                        lut_path=file_lut,
                         batch_overlap=file_batch_overlap,
                         strategy=file_strategy,
                     )
