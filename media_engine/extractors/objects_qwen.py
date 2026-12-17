@@ -331,8 +331,12 @@ def _run_inference(
             **inputs,
             max_new_tokens=max_new_tokens,
             do_sample=False,
-            repetition_penalty=1.2,
-            no_repeat_ngram_size=3,
+            # Only against loops. JSON repeats short runs by nature (`",\n    "`
+            # after every list item, `": "` after every key): forbidding repeated
+            # 3-grams with a strong penalty made the small models drop quotes and
+            # mangle keys, so most answers did not parse.
+            repetition_penalty=1.05,
+            no_repeat_ngram_size=12,
         )
     generated_ids_trimmed = [out_ids[len(in_ids) :] for in_ids, out_ids in zip(inputs["input_ids"], generated_ids)]
     output_text = processor.batch_decode(
@@ -986,6 +990,64 @@ def _fix_malformed_json(text: str) -> str:
     return text
 
 
+def _join_sentences(parts: list[str]) -> str:
+    """Join an action ("playing curling") and a description as sentences."""
+    return " ".join(p if p[-1] in ".!?" else p + "." for p in parts)
+
+
+def _salvage_field(text: str, key: str) -> str | None:
+    """A string field from JSON too broken to parse, e.g. ``"description': "A bus..."``.
+
+    Takes everything after the key's colon up to the next key or the closing
+    brace, and strips the quotes and commas around it.
+    """
+    m = re.search(rf"[\"']?\b{key}\b[\"'*]*\s*[:>]\s*", text)
+    if not m:
+        return None
+    rest = text[m.end() :]
+    if rest.startswith("["):
+        return None
+    end = re.search(r"\n\s*[\"']?\w+[\"']?\s*:|\n\s*\}|\}\s*$", rest)
+    value = rest[: end.start()] if end else rest
+    value = re.sub(r"<[^>]*>", "", value)
+    value = value.strip().strip("\"',}` \n\t")
+    # A stray ")" after the value, not one that closes a "(" in it
+    while value.endswith(")") and value.count(")") > value.count("("):
+        value = value[:-1].strip().strip("\"',}` \n\t")
+    return value or None
+
+
+def _salvage_objects(text: str) -> list[str]:
+    """The ``objects`` list from JSON too broken to parse (missing quotes, stray brackets)."""
+    m = re.search(r"\bobjects\b[\"'*]*\s*:\s*\[(.*?)\]", text, re.S)
+    if not m:
+        return []
+    body = m.group(1)
+    parts = body.split("\n") if "\n" in body.strip() else re.split(r"[\"']\s*,\s*[\"']|,", body)
+    objects: list[str] = []
+    for part in parts:
+        item = part.strip().rstrip(",").strip().strip("\"'").strip()
+        if item and len(item) < 100 and item not in objects:
+            objects.append(item)
+    return objects
+
+
+def _salvage_response(response: str, keys: tuple[str, ...] = ("description",)) -> tuple[list[str], str | None]:
+    """Objects and description from a response whose JSON does not parse.
+
+    Small models (Qwen3.5-2B) often write almost-JSON: a key closed with ``'``,
+    list items without their opening quote, ``]}`` in the middle. The text in
+    it is good, so read it field by field instead of losing the description.
+    """
+    text = _fix_malformed_json(response).replace('\\"', '"')
+    objects = _salvage_objects(text)
+    parts = [v for v in (_salvage_field(text, key) for key in keys) if v]
+    description = _join_sentences(parts) if parts else None
+    if description is not None and len(description) <= 10:
+        description = None
+    return objects, description
+
+
 def _parse_batch_response(response: str) -> tuple[list[str], str | None]:
     """Parse objects and description from batch analysis response.
 
@@ -1041,39 +1103,21 @@ def _parse_batch_response(response: str) -> tuple[list[str], str | None]:
                 logger.warning(f"Qwen reported issue: {error}")
 
             if desc_parts:
-                description = " ".join(desc_parts)
+                description = _join_sentences(desc_parts)
 
             return objects, description
 
     except (json.JSONDecodeError, ValueError) as e:
         logger.warning(f"Failed to parse batch JSON from Qwen response: {e}")
 
-        # Try to extract objects from partial/truncated JSON using regex
-        # Look for "name": "value" patterns in the objects array
+        # Read the fields one by one instead
         name_matches = re.findall(r'"name"\s*:\s*"([^"]+)"', response)
-        if name_matches:
+        objects, description = _salvage_response(response, ("action", "description", "continues"))
+        if name_matches and not objects:
             objects = [n for n in name_matches if len(n) < 100 and n.strip()]
-            logger.info(f"Extracted {len(objects)} objects from partial JSON: {objects}")
-            if objects:
-                return objects, None
-
-        # Look for simple string arrays: ["item1", "item2"]
-        array_match = re.search(r'"objects"\s*:\s*\[([^\]]*)', response)
-        if array_match:
-            items = re.findall(r'"([^"]+)"', array_match.group(1))
-            objects = [i for i in items if len(i) < 100 and i.strip() and i not in ("name", "color", "location")]
-            if objects:
-                logger.info(f"Extracted {len(objects)} objects from array: {objects}")
-
-        # Try to extract description from malformed JSON
-        desc_match = re.search(r'"description["\*]*\s*:\s*"([^"]+)"', response)
-        if desc_match:
-            description = desc_match.group(1).strip()
-            logger.info(f"Extracted description from partial JSON: {description}")
+        if objects or description:
+            logger.info(f"Read from broken JSON: {len(objects)} objects, description: {description}")
             return objects, description
-
-        if objects:
-            return objects, None
 
     # Fallback to standard parser
     return _parse_objects_and_description(response)
@@ -1422,6 +1466,11 @@ def _parse_objects_and_description(response: str) -> tuple[list[str], str | None
     except (json.JSONDecodeError, ValueError) as e:
         logger.warning(f"Failed to parse JSON from Qwen response: {e}")
         logger.debug(f"Response was: {response[:500]}")
+        # Read the fields one by one instead
+        objects, description = _salvage_response(response)
+        if objects or description:
+            logger.info(f"Read from broken JSON: {len(objects)} objects, description: {description}")
+            return objects, description
 
     # Fallback: try to extract objects from plain text
     for line in response.split("\n"):
