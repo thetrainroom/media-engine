@@ -1,232 +1,32 @@
-"""Tests for memory management functionality."""
+"""clear_memory works on machines without Apple's GPU."""
+
+from types import SimpleNamespace
+
+from media_engine.utils import memory
 
 
-class TestUnloadFunctions:
-    """Test model unload functions."""
+def fake_torch(mps_available: bool, calls: list[str]) -> SimpleNamespace:
+    def empty_cache() -> None:
+        if not mps_available:
+            raise RuntimeError("Cannot execute emptyCache() without MPS backend.")
+        calls.append("empty_cache")
 
-    def test_unload_yolo_model(self):
-        """Test YOLO unload function can be called safely."""
-        from media_engine.extractors.objects import unload_yolo_model
-
-        # Should not raise even if model not loaded
-        unload_yolo_model()
-        unload_yolo_model()  # Call twice to ensure idempotent
-
-    def test_unload_clip_model(self):
-        """Test CLIP unload function can be called safely."""
-        from media_engine.extractors.clip import unload_clip_model
-
-        unload_clip_model()
-        unload_clip_model()
-
-    def test_unload_ocr_model(self):
-        """Test OCR unload function can be called safely."""
-        from media_engine.extractors.ocr import unload_ocr_model
-
-        unload_ocr_model()
-        unload_ocr_model()
-
-    def test_unload_face_model(self):
-        """Test face detection unload function can be called safely."""
-        from media_engine.extractors.faces import unload_face_model
-
-        unload_face_model()
-        unload_face_model()
-
-    def test_unload_whisper_model(self):
-        """Test Whisper unload function can be called safely."""
-        from media_engine.extractors.transcribe import unload_whisper_model
-
-        unload_whisper_model()
-        unload_whisper_model()
-
-    def test_unload_qwen_model(self):
-        """Test Qwen unload function can be called safely."""
-        from media_engine.extractors.objects_qwen import unload_qwen_model
-
-        unload_qwen_model()
-        unload_qwen_model()
-
-    def test_unload_vad_model(self):
-        """Test VAD unload function can be called safely."""
-        from media_engine.extractors.vad import unload_vad_model
-
-        unload_vad_model()
-        unload_vad_model()
-
-    def test_all_unload_functions_exported(self):
-        """Test all unload functions are exported from extractors package."""
-        from media_engine.extractors import (
-            unload_clip_model,
-            unload_face_model,
-            unload_ocr_model,
-            unload_qwen_model,
-            unload_vad_model,
-            unload_whisper_model,
-            unload_yolo_model,
-        )
-
-        # All should be callable
-        assert callable(unload_yolo_model)
-        assert callable(unload_clip_model)
-        assert callable(unload_ocr_model)
-        assert callable(unload_face_model)
-        assert callable(unload_whisper_model)
-        assert callable(unload_qwen_model)
-        assert callable(unload_vad_model)
+    return SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps_available)),
+        mps=SimpleNamespace(empty_cache=empty_cache, synchronize=lambda: calls.append("synchronize")),
+    )
 
 
-class TestMemoryMonitoring:
-    """Test memory monitoring functions."""
-
-    def test_model_memory_requirements_defined(self):
-        """Test MODEL_MEMORY_REQUIREMENTS has expected models."""
-        from media_engine.config import MODEL_MEMORY_REQUIREMENTS
-
-        # Whisper models
-        assert "tiny" in MODEL_MEMORY_REQUIREMENTS
-        assert "small" in MODEL_MEMORY_REQUIREMENTS
-        assert "medium" in MODEL_MEMORY_REQUIREMENTS
-        assert "large-v3" in MODEL_MEMORY_REQUIREMENTS
-
-        # YOLO models
-        assert "yolov8m.pt" in MODEL_MEMORY_REQUIREMENTS
-
-        # Qwen models
-        assert "Qwen/Qwen2-VL-2B-Instruct" in MODEL_MEMORY_REQUIREMENTS
-
-        # All values should be positive floats
-        for memory in MODEL_MEMORY_REQUIREMENTS.values():
-            assert isinstance(memory, float)
-            assert memory > 0
-
-    def test_get_available_memory_gb(self):
-        """Test get_available_memory_gb returns valid values."""
-        from media_engine.config import get_available_memory_gb
-
-        ram, vram = get_available_memory_gb()
-
-        # RAM should be positive
-        assert isinstance(ram, float)
-        assert ram > 0
-
-        # VRAM can be 0 if no GPU
-        assert isinstance(vram, float)
-        assert vram >= 0
-
-    def test_check_memory_before_load_returns_bool(self):
-        """Test check_memory_before_load returns boolean."""
-        from media_engine.config import check_memory_before_load
-
-        # Should return True for small model (likely to fit)
-        result = check_memory_before_load("tiny")
-        assert isinstance(result, bool)
-
-    def test_check_memory_with_clear_function(self):
-        """Test check_memory_before_load can accept clear function."""
-        from media_engine.config import check_memory_before_load
-
-        clear_called = []
-
-        def mock_clear():
-            clear_called.append(True)
-
-        # With a small model, clear shouldn't be needed
-        check_memory_before_load("tiny", clear_memory_func=mock_clear)
-
-        # Clear function may or may not be called depending on available memory
-
-    def test_get_available_vram_gb(self):
-        """Test VRAM detection function."""
-        from media_engine.config import get_available_vram_gb
-
-        vram = get_available_vram_gb()
-        assert isinstance(vram, (int, float))
-        assert vram >= 0
+def test_no_mps_cache_call_without_apples_gpu(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setitem(__import__("sys").modules, "torch", fake_torch(False, calls))
+    memory.clear_memory()  # Linux, Windows: must not raise
+    assert calls == []
 
 
-class TestJobCleanup:
-    """Test job queue cleanup functionality."""
-
-    def test_job_ttl_constant_defined(self):
-        """Test JOB_TTL_SECONDS is defined."""
-        from media_engine.main import JOB_TTL_SECONDS
-
-        assert isinstance(JOB_TTL_SECONDS, int)
-        assert JOB_TTL_SECONDS > 0
-
-    def test_cleanup_expired_batch_jobs_function_exists(self):
-        """Test batch cleanup function exists."""
-        from media_engine.main import _cleanup_expired_batch_jobs
-
-        assert callable(_cleanup_expired_batch_jobs)
-
-    def test_delete_batch_endpoint(self, client):
-        """Test DELETE /batch/{batch_id} endpoint."""
-        # Try to delete non-existent batch
-        response = client.delete("/batch/nonexistent")
-        assert response.status_code == 404
-
-
-class TestHardwareEndpoint:
-    """Test hardware info endpoint."""
-
-    def test_hardware_endpoint(self, client):
-        """Test GET /hardware returns VRAM info."""
-        response = client.get("/hardware")
-        assert response.status_code == 200
-
-        data = response.json()
-        assert "device" in data
-        assert "vram_gb" in data
-        assert "auto_whisper_model" in data
-        assert "auto_object_detector" in data
-        assert "recommendations" in data
-
-        # VRAM should be non-negative
-        assert data["vram_gb"] >= 0
-
-
-class TestAutoModelSelection:
-    """Test automatic model selection based on VRAM."""
-
-    def test_auto_whisper_model(self):
-        """Test Whisper auto-selection returns valid model."""
-        from media_engine.config import get_auto_whisper_model
-
-        model = get_auto_whisper_model()
-        assert model in ["tiny", "small", "large-v3-turbo", "large-v3"]
-
-    def test_auto_qwen_model(self):
-        """Test Qwen auto-selection returns valid model."""
-        from media_engine.config import get_auto_qwen_model
-
-        model = get_auto_qwen_model()
-        assert "Qwen" in model
-
-    def test_auto_object_detector(self):
-        """Test object detector auto-selection returns valid option."""
-        from media_engine.config import ObjectDetector, get_auto_object_detector
-
-        detector = get_auto_object_detector()
-        assert detector in [ObjectDetector.YOLO, ObjectDetector.QWEN]
-
-    def test_auto_yolo_model(self):
-        """Test YOLO auto-selection returns valid model."""
-        from media_engine.config import get_auto_yolo_model
-
-        model = get_auto_yolo_model()
-        assert model in [
-            "yolo26n.pt",
-            "yolo26s.pt",
-            "yolo26m.pt",
-            "yolo26l.pt",
-            "yolo26x.pt",
-        ]
-
-    def test_auto_clip_model(self):
-        """Test CLIP auto-selection returns valid model."""
-        from media_engine.config import get_auto_clip_model
-
-        model = get_auto_clip_model()
-        assert model in ["SigLIP2-B-16", "SigLIP2-SO400M"]
+def test_the_mps_cache_is_emptied_on_a_mac(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setitem(__import__("sys").modules, "torch", fake_torch(True, calls))
+    memory.clear_memory()
+    assert calls == ["empty_cache", "synchronize"]

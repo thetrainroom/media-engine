@@ -1,6 +1,17 @@
 """Memory management utilities."""
 
 import gc
+from typing import Any
+
+
+def mps_available(torch: Any) -> bool:
+    """Apple's GPU (MPS) can be used by this torch."""
+    backends = getattr(torch, "backends", None)
+    mps = getattr(backends, "mps", None)
+    try:
+        return bool(mps is not None and mps.is_available())
+    except Exception:
+        return False
 
 
 def clear_memory() -> None:
@@ -18,7 +29,8 @@ def clear_memory() -> None:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
             torch.cuda.synchronize()
-        if hasattr(torch, "mps"):
+        # torch.mps exists on every platform, but raises without Apple's GPU
+        if mps_available(torch):
             if hasattr(torch.mps, "empty_cache"):
                 torch.mps.empty_cache()
             if hasattr(torch.mps, "synchronize"):
