@@ -14,6 +14,7 @@ from media_engine.schemas import HealthResponse
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
 
+
 @router.get("/health", response_model=HealthResponse)
 async def health():
     """Health check endpoint."""

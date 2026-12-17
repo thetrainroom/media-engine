@@ -8,7 +8,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from media_engine.config import get_settings, has_cuda, is_apple_silicon
 from media_engine.schemas import SpeakerInfo, Transcript, TranscriptHints, TranscriptSegment, TranscriptWord
@@ -186,8 +186,10 @@ class WhisperMLX(TranscriptionBackend):
             return "en", 1.0
         mel = log_mel_spectrogram(read_audio_head(audio_path), n_mels=whisper.dims.n_mels, padding=N_SAMPLES)
         segment = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
-        _, probs = whisper.detect_language(segment)
-        language = max(probs, key=probs.get)
+        # One segment in, one {language: probability} out (its hints say a list)
+        _, detected = whisper.detect_language(segment)
+        probs = cast(dict[str, float], detected)
+        language = max(probs, key=lambda code: probs[code])
         return language, float(probs[language])
 
     def _load_model(self, model: str) -> None:
