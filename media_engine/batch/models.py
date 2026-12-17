@@ -84,6 +84,11 @@ class BatchRequest(BaseModel):
     # Values: "single", "context", "batch", "batch_context"
     # Example: {"/path/action_video.mp4": "batch_context"}
     visual_strategy: dict[str, str] | None = None
+    # Only these files are transcribed / described (None = every file that
+    # can be), so one batch can mix files that need Whisper, Qwen or both
+    # and each model loads once
+    transcript_files: list[str] | None = None
+    visual_files: list[str] | None = None
 
 
 class BatchFileStatus(BaseModel):

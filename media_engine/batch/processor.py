@@ -1016,8 +1016,14 @@ def run_batch_job(batch_id: str, request: BatchRequest) -> None:
             update_batch_progress("visual", "Loading Qwen model...", 0, total_files)
             logger.info(f"Qwen batch contexts: {request.contexts}")
 
+            visual_only = set(request.visual_files) if request.visual_files is not None else None
             for i, file_path in enumerate(files):
                 if i in failed_files:
+                    update_extractor_status(i, "visual", "skipped")
+                    continue
+                # Not asked for, or no picture (an audio file would fail and
+                # take its transcript with it)
+                if (visual_only is not None and file_path not in visual_only) or get_media_type(file_path) == MediaType.AUDIO:
                     update_extractor_status(i, "visual", "skipped")
                     continue
                 file_start = time.time()
@@ -1072,8 +1078,12 @@ def run_batch_job(batch_id: str, request: BatchRequest) -> None:
 
             # Check if any files need transcription before loading model
             files_to_transcribe: list[int] = []
+            transcript_only = set(request.transcript_files) if request.transcript_files is not None else None
             for i, file_path in enumerate(files):
                 if i in failed_files:
+                    update_extractor_status(i, "transcript", "skipped")
+                    continue
+                if transcript_only is not None and file_path not in transcript_only:
                     update_extractor_status(i, "transcript", "skipped")
                     continue
                 # Skip images
